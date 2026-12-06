@@ -2,8 +2,13 @@ name: Verifier stock PS5
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
-  workflow_dispatch:
+    - cron: "*/5 * * * *" # toutes les 5 min (GitHub peut retarder de quelques minutes)
+  workflow_dispatch: # bouton "Run workflow" pour lancer a la main
+    inputs:
+      test:
+        description: "Envoyer une notification de test sur le telephone"
+        type: boolean
+        default: false
 
 jobs:
   verifier:
@@ -17,3 +22,4 @@ jobs:
       - run: python verifier_stock.py
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TEST: ${{ inputs.test && '1' || '0' }}
