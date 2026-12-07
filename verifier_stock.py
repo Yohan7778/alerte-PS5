@@ -14,6 +14,9 @@ Aucune dependance : Python 3.9+ standard.
 import os
 import re
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 URL = "https://direct.playstation.com/fr-fr/buy-consoles/certified-refurbished-playstation5-console-model-group-slim"
@@ -21,7 +24,8 @@ NOM = "PS5 Slim avec lecteur reconditionnee"
 DISPO = ("InStock", "PreOrder", "LimitedAvailability", "OnlineOnly")
 
 
-def lire_page() -> str:
+def lire_page() -> tuple[int, str, str]:
+    """Renvoie (code HTTP, adresse finale, contenu). Les erreurs HTTP sont renvoyees, pas levees."""
     req = urllib.request.Request(
         URL,
         headers={
@@ -30,12 +34,18 @@ def lire_page() -> str:
             "Accept-Language": "fr-FR,fr;q=0.9",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.geturl() + "\n" + r.read().decode("utf-8", errors="replace")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.geturl(), r.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.geturl() or URL, e.read().decode("utf-8", errors="replace")
 
 
-def file_attente(page: str) -> bool:
+def file_attente(adresse: str, page: str) -> bool:
     """Sony met une file d'attente Queue-it devant le site lors des reassorts (forte affluence)."""
+    hors_sony = urllib.parse.urlparse(adresse).hostname or ""
+    if "queue" in hors_sony or not hors_sony.endswith("playstation.com"):
+        return True
     return bool(re.search(r"queue-?it", page, re.I)) and "schema.org/" not in page
 
 
@@ -71,22 +81,35 @@ def main() -> int:
         print("Notification de test envoyee.")
         return 0
 
-    page = lire_page()
-    if file_attente(page):
-        print("File d'attente Sony active (Queue-it) : reassort probable.")
-        notifier("File d'attente PlayStation !", "Sony a active sa file d'attente : un réassort est probable. Va sur le site et reste dans la file.")
-        return 0
+    # Jusqu'a 3 essais : Sony ralentit ou bloque parfois une visite isolee (erreur passagere).
+    for essai in range(1, 4):
+        try:
+            code, adresse, page = lire_page()
+        except Exception as e:  # coupure reseau, delai depasse...
+            print(f"Essai {essai} : erreur de connexion ({e})")
+            time.sleep(15)
+            continue
 
-    s = statut(page)
-    print(f"{NOM} : {s or 'statut introuvable'}")
+        if file_attente(adresse, page):
+            print(f"File d'attente Sony active ({adresse}) : reassort probable.")
+            notifier("File d'attente PlayStation !", "Sony a active sa file d'attente : un réassort est probable. Va sur le site et reste dans la file.")
+            return 0
 
-    if s in DISPO:
-        notifier("PS5 DISPO !", f"{NOM} : {s}. Fonce, touche pour ouvrir la page Sony.")
-        return 0
-    if not s:
-        # La page a change ou Sony bloque : on echoue pour que GitHub l'affiche (et envoie un mail).
-        print("Champ 'availability' introuvable : page modifiee ou acces bloque.", file=sys.stderr)
-        return 1
+        s = statut(page)
+        print(f"Essai {essai} (HTTP {code}) : {NOM} : {s or 'statut introuvable'}")
+        if s in DISPO:
+            notifier("PS5 DISPO !", f"{NOM} : {s}. Fonce, touche pour ouvrir la page Sony.")
+            return 0
+        if s:
+            return 0
+        if code == 200 and essai == 3:
+            # Page chargee normalement 3 fois mais sans le champ : Sony a modifie sa page, le robot est a corriger.
+            print("Champ 'availability' introuvable sur une page normale : page modifiee, robot a corriger.", file=sys.stderr)
+            return 1
+        time.sleep(15)
+
+    # Blocages ou erreurs passageres a chaque essai : pas de mail, le controle suivant reessaiera.
+    print("Page Sony inaccessible pour l'instant (erreur passagere), on reessaiera au prochain controle.")
     return 0
 
 
