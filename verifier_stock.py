@@ -21,7 +21,9 @@ import urllib.request
 
 URL = "https://direct.playstation.com/fr-fr/buy-consoles/certified-refurbished-playstation5-console-model-group-slim"
 NOM = "PS5 Slim avec lecteur reconditionnee"
-DISPO = ("InStock", "PreOrder", "LimitedAvailability", "OnlineOnly")
+# Statuts schema.org qui veulent dire "on ne peut pas acheter". Tout autre statut declenche l'alerte
+# (InStock, PreOrder, BackOrder, LimitedAvailability, PreSale...), meme un mot qu'on n'aurait pas prevu.
+INDISPO = ("OutOfStock", "SoldOut", "Discontinued")
 
 
 def lire_page() -> tuple[int, str, str]:
@@ -52,8 +54,9 @@ def file_attente(adresse: str, page: str) -> bool:
 def statut(html: str) -> str:
     """Renvoie le statut schema.org (ex. 'OutOfStock') ou '' si introuvable."""
     trouves = set(re.findall(r'availability\\?":\\?"https?://schema\.org/(\w+)', html))
-    if any(s in DISPO for s in trouves):
-        return next(s for s in trouves if s in DISPO)
+    dispo = [s for s in trouves if s not in INDISPO]
+    if dispo:
+        return dispo[0]
     return trouves.pop() if trouves else ""
 
 
@@ -97,7 +100,7 @@ def main() -> int:
 
         s = statut(page)
         print(f"Essai {essai} (HTTP {code}) : {NOM} : {s or 'statut introuvable'}")
-        if s in DISPO:
+        if s and s not in INDISPO:
             notifier("PS5 DISPO !", f"{NOM} : {s}. Fonce, touche pour ouvrir la page Sony.")
             return 0
         if s:
