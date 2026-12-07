@@ -31,7 +31,12 @@ def lire_page() -> str:
         },
     )
     with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8", errors="replace")
+        return r.geturl() + "\n" + r.read().decode("utf-8", errors="replace")
+
+
+def file_attente(page: str) -> bool:
+    """Sony met une file d'attente Queue-it devant le site lors des reassorts (forte affluence)."""
+    return bool(re.search(r"queue-?it", page, re.I)) and "schema.org/" not in page
 
 
 def statut(html: str) -> str:
@@ -66,7 +71,13 @@ def main() -> int:
         print("Notification de test envoyee.")
         return 0
 
-    s = statut(lire_page())
+    page = lire_page()
+    if file_attente(page):
+        print("File d'attente Sony active (Queue-it) : reassort probable.")
+        notifier("File d'attente PlayStation !", "Sony a active sa file d'attente : un réassort est probable. Va sur le site et reste dans la file.")
+        return 0
+
+    s = statut(page)
     print(f"{NOM} : {s or 'statut introuvable'}")
 
     if s in DISPO:
